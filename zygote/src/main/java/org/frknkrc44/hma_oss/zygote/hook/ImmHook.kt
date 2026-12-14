@@ -9,19 +9,18 @@ import android.provider.Settings
 import android.view.inputmethod.InputMethodInfo
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.InputMethodSubtype
-import com.v7878.unsafe.invoke.EmulatedStackFrame
 import icu.nullptr.hidemyapplist.common.Constants
-import icu.nullptr.hidemyapplist.common.Utils.binderLocalScope
 import icu.nullptr.hidemyapplist.common.Utils.getCallingUser
 import icu.nullptr.hidemyapplist.common.Utils.getPackageUidCompat
 import icu.nullptr.hidemyapplist.common.settings_presets.InputMethodPreset
-import org.frknkrc44.hma_oss.zygote.service.ReturnValue
+import icu.nullptr.hidemyapplist.common.settings_presets.ReplacementItem
+import org.frknkrc44.hma_oss.zygote.service.HookData
 import org.frknkrc44.hma_oss.zygote.util.ContextUtils.application
 import org.frknkrc44.hma_oss.zygote.util.ContextUtils.packageManager
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logD
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logV
 import org.frknkrc44.hma_oss.zygote.util.Logcat.logW
-import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.getPackagesForUidLocal
+import org.frknkrc44.hma_oss.zygote.util.ServiceUtils.binderLocalScope
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.callStaticMethod
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.dumpArgs
 import org.frknkrc44.hma_oss.zygote.util.ZLUtils.getArgument
@@ -30,7 +29,6 @@ import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.GBOARD_CLASS_NAME
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.GBOARD_PACKAGE_NAME
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.IMM_IMPL_CLASS
 import org.frknkrc44.hma_oss.zygote.util.ZygoteConstants.IMM_SERVICE_CLASS
-import java.util.Collections
 
 class ImmHook : IFrameworkHook {
     override val TAG = "ImmHook"
@@ -91,10 +89,10 @@ class ImmHook : IFrameworkHook {
         hooker.apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 hookBefore(
-                    listOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
-                    listOf("getCurrentInputMethodInfoAsUser"),
-                ) { methodName, frame, returnValue ->
-                    val callingApps = getPackagesForUidLocal(pms)
+                    arrayOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
+                    arrayOf("getCurrentInputMethodInfoAsUser"),
+                ) { methodName, frame, hookData ->
+                    val callingApps = getPackagesForUidLocal()
 
                     val caller = callingApps.firstOrNull { callerIsSpoofed(it) }
                     if (caller != null) {
@@ -106,24 +104,24 @@ class ImmHook : IFrameworkHook {
                             warnNotInstalledKeyboard(methodName, fakeIMInfo.packageName)
                         }
 
-                        returnValue.result = fakeIMInfo
+                        hookData.result = fakeIMInfo
                         service.increaseSettingsFilterCount(caller)
                     }
                 }
             }
 
             hookAfter(
-                listOf(IMM_SERVICE_CLASS),
-                listOf("getInputMethodList", "getInputMethodListInternal"),
-            ) { methodName, frame, returnValue ->
+                arrayOf(IMM_SERVICE_CLASS),
+                arrayOf("getInputMethodList", "getInputMethodListInternal"),
+            ) { methodName, frame, hookData ->
                 logD(TAG) { "@$methodName: hook init" }
 
                 val args = frame.dumpArgs()
-                val currentResult = returnValue.result ?: return@hookAfter
+                val currentResult = hookData.result ?: return@hookAfter
                 logD(TAG) { "@$methodName: Result: $currentResult Args: ${args.contentToString()}" }
 
                 val callingUid = if (args.count { it is Int } > 2) {
-                    args.lastOrNull { it is Int && it > 999 } as? Int ?: return@hookAfter
+                    args.lastOrNull { it is Int && it > 9999 } as? Int ?: return@hookAfter
                 } else {
                     Binder.getCallingUid()
                 }
@@ -140,22 +138,22 @@ class ImmHook : IFrameworkHook {
 
                     val newImmList = calculateReturnedInputMethodList(callingUid, inList)
 
-                    returnValue.result = returnType.getDeclaredMethod(
+                    hookData.result = returnType.getDeclaredMethod(
                         "create",
                         List::class.java,
                     ).apply { isAccessible = true }.invoke(null, newImmList)
                 } else {
-                    returnValue.result = calculateReturnedInputMethodList(
+                    hookData.result = calculateReturnedInputMethodList(
                         callingUid, currentResult as List<InputMethodInfo>
                     )
                 }
             }
 
             hookBefore(
-                listOf(IMM_SERVICE_CLASS),
-                listOf("getEnabledInputMethodList", "getEnabledInputMethodListInternal"),
-            ) { methodName, frame, returnValue ->
-                val callingApps = getPackagesForUidLocal(pms)
+                arrayOf(IMM_SERVICE_CLASS),
+                arrayOf("getEnabledInputMethodList", "getEnabledInputMethodListInternal"),
+            ) { methodName, frame, hookData ->
+                val callingApps = getPackagesForUidLocal()
 
                 val caller = callingApps.firstOrNull { callerIsSpoofed(it) }
                 if (caller != null) {
@@ -168,7 +166,7 @@ class ImmHook : IFrameworkHook {
 
                     listOf(fakeIMInfo).let { list ->
                         val returnType = frame.returnType
-                        returnValue.result =
+                        hookData.result =
                             if (returnType.simpleName == "InputMethodInfoSafeList") {
                                 returnType.getDeclaredMethod(
                                     "create",
@@ -184,67 +182,101 @@ class ImmHook : IFrameworkHook {
             }
 
             hookBefore(
-                listOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
-                listOf("getCurrentInputMethodSubtype"),
-            ) { methodName, _, returnValue ->
-                subtypeHook(methodName, returnValue)
+                arrayOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
+                arrayOf("getCurrentInputMethodSubtype"),
+            ) { methodName, _, hookData ->
+                subtypeHook(methodName, hookData)
             }
 
             hookBefore(
-                listOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
-                listOf("getLastInputMethodSubtype"),
-            ) { methodName, _, returnValue ->
-                subtypeHook(methodName, returnValue)
+                arrayOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
+                arrayOf("getLastInputMethodSubtype"),
+            ) { methodName, _, hookData ->
+                subtypeHook(methodName, hookData)
             }
 
-            hookBefore(
-                listOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
-                listOf(
+            hookAfter(
+                arrayOf(IMM_SERVICE_CLASS, IMM_IMPL_CLASS),
+                arrayOf(
                     "getEnabledInputMethodSubtypeListInternal",
                     "getEnabledInputMethodSubtypeList"
                 )
-            ) { methodName, frame, returnValue ->
-                subtypeListHook(methodName, frame, returnValue)
-            }
-        }
-    }
+            ) { methodName, frame, hookData ->
+                val caller = getPackagesForUidLocal().firstOrNull {
+                    callerIsSpoofed(it)
+                } ?: return@hookAfter
 
-    private fun subtypeHook(methodName: String, returnValue: ReturnValue) {
-        val callingApps = getPackagesForUidLocal(pms)
+                logD(TAG) { "@$methodName: spoofed input method subtype for $caller" }
 
-        val caller = callingApps.firstOrNull { callerIsSpoofed(it) }
-        if (caller != null) {
-            logD(TAG) { "@$methodName: spoofed input method subtype for ${callingApps.contentToString()}" }
+                val imiId = frame.getArgument(1) as? String ?: return@hookAfter
+                val pkg = imiId.substringBefore('/')
 
-            // TODO: Find a method to get exact value for spoofed input method
-            returnValue.result = null
-            service.increaseSettingsFilterCount(caller)
-        }
-    }
+                if (service.shouldHide(caller, pkg)) {
+                    val list = emptyList<InputMethodSubtype>()
 
-    private fun subtypeListHook(
-        methodName: String,
-        frame: EmulatedStackFrame,
-        returnValue: ReturnValue
-    ) {
-        val callingApps = getPackagesForUidLocal(pms)
+                    val returnType = frame.returnType
+                    hookData.result = if (returnType.simpleName == "InputMethodSubtypeSafeList") {
+                        returnType.getDeclaredMethod(
+                            "create",
+                            List::class.java,
+                        ).apply { isAccessible = true }.invoke(null, list)
+                    } else {
+                        list
+                    }
 
-        val caller = callingApps.firstOrNull { callerIsSpoofed(it) }
-        if (caller != null) {
-            logD(TAG) { "@$methodName: spoofed input method subtype for ${callingApps.contentToString()}" }
-
-            // TODO: Find a method to get exact list for spoofed input method
-            Collections.emptyList<InputMethodSubtype>().let { list ->
-                val returnType = frame.returnType
-                returnValue.result = if (returnType.simpleName == "InputMethodSubtypeSafeList") {
-                    returnType.getDeclaredMethod(
-                        "create",
-                        List::class.java,
-                    ).apply { isAccessible = true }.invoke(null, list)
-                } else {
-                    list
+                    service.increaseSettingsFilterCount(caller)
                 }
             }
+        }
+    }
+
+    override fun handleSettings(
+        caller: String,
+        replacementItem: ReplacementItem
+    ): ReplacementItem? {
+        when (replacementItem.name) {
+            Settings.Secure.ENABLED_INPUT_METHODS -> {
+                val fakeIMInfo = getFakeInputMethodInfo(caller)
+                if (!isIMExists(fakeIMInfo.packageName)) {
+                    warnNotInstalledKeyboard("handleSettings", fakeIMInfo.packageName)
+                }
+
+                val enabled = runCatching {
+                    imManager?.getEnabledInputMethodSubtypeList(fakeIMInfo, true)
+                }.getOrNull() ?: emptyList()
+
+                val sb = StringBuilder(fakeIMInfo.id).apply {
+                    for (i in enabled.indices) {
+                        append(';')
+                        append(enabled[i].hashCode())
+                    }
+                }
+
+                return ReplacementItem(
+                    replacementItem.name,
+                    sb.toString(),
+                    replacementItem.database,
+                )
+            }
+        }
+
+        return null
+    }
+
+    private fun subtypeHook(methodName: String, hookData: HookData) {
+        val callingApps = getPackagesForUidLocal()
+
+        val caller = callingApps.firstOrNull { callerIsSpoofed(it) }
+        if (caller != null) {
+            logD(TAG) { "@$methodName: spoofed input method subtype for ${callingApps.contentToString()}" }
+
+            val fakeIMInfo = getFakeInputMethodInfo(caller)
+            val enabled = runCatching {
+                imManager?.getEnabledInputMethodSubtypeList(fakeIMInfo, true)
+            }.getOrNull()
+
+            hookData.result = enabled?.firstOrNull()
+                ?: if (fakeIMInfo.subtypeCount > 0) fakeIMInfo.getSubtypeAt(0) else null
 
             service.increaseSettingsFilterCount(caller)
         }
@@ -256,12 +288,12 @@ class ImmHook : IFrameworkHook {
     ): List<InputMethodInfo> {
         logV(TAG) { "@getInputMethodList*calculator: $callingUid - Current: ${inList.map { it.component }}" }
 
-        val caller = getPackagesForUidLocal(pms, callingUid)
+        val caller = getPackagesForUidLocal(callingUid)
             .firstOrNull { callerIsSpoofed(it) } ?: return inList
 
         logD(TAG) { "@getInputMethodList: spoofed input method for $caller" }
 
-        val calculatedList = inList.filter { imInfo ->
+        val calculatedList = inList.filterNot { imInfo ->
             service.shouldHide(caller, imInfo.packageName)
         }
 
@@ -296,9 +328,6 @@ class ImmHook : IFrameworkHook {
     }
 
     private fun resolveIMInfo(packageName: String): InputMethodInfo? = binderLocalScope {
-        val imManager =
-            application.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-
         imManager?.inputMethodList?.firstOrNull { it.packageName == packageName }.apply {
             if (this == null) {
                 warnNotInstalledKeyboard("resolveIMInfo", packageName)
@@ -306,6 +335,10 @@ class ImmHook : IFrameworkHook {
         }
     }
 
+    private val imManager by lazy {
+        application.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    }
+
     private fun callerIsSpoofed(caller: String) =
-        service.getEnabledSettingsPresets(caller).contains(InputMethodPreset.NAME)
+        getEnabledSettingsPresets(caller).contains(InputMethodPreset.NAME)
 }

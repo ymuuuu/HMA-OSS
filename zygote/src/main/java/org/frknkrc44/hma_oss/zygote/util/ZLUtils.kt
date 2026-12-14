@@ -4,10 +4,9 @@ import com.v7878.unsafe.Reflection.getDeclaredField
 import com.v7878.unsafe.Reflection.getDeclaredMethod
 import com.v7878.unsafe.invoke.EmulatedStackFrame
 import com.v7878.unsafe.invoke.EmulatedStackFrame.RETURN_VALUE_IDX
-import org.frknkrc44.hma_oss.zygote.service.SystemServerHook
+import org.frknkrc44.hma_oss.zygote.service.SystemServerHook.classLoader
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
-import java.lang.reflect.Method
 
 object ZLUtils {
     /**
@@ -147,31 +146,22 @@ object ZLUtils {
     }
 
     fun findConstructor(className: String, argumentCount: Int = -1): Constructor<*>? {
-        val clazz = Class.forName(className, true, SystemServerHook.classLoader)
+        val clazz = Class.forName(className, true, classLoader)
 
         return clazz.constructors.firstOrNull {
             argumentCount == -1 || it.parameterCount == argumentCount
         }
     }
 
-    fun findMethod(className: String, name: String, isDeclared: Boolean = false, systemClassLoader: Boolean = false, vararg args: Class<*>): Method {
-        val clazz = if (systemClassLoader) Class.forName(className, true, SystemServerHook.classLoader) else Class.forName(className)
-        return if (isDeclared) {
-            clazz.getDeclaredMethod(name, *args)
-        } else {
-            clazz.getMethod(name, *args)
-        }
-    }
-
     fun findField(clazz: Class<*>, name: String): Field? {
-        var currentClazz: Class<*> = clazz
-        var field: Field? = null
+        var currentClazz: Class<*>? = clazz
 
-        while (field == null && currentClazz.javaClass.simpleName != "Object") {
-            field = runCatching { currentClazz.getField(name) }.getOrNull()
-            currentClazz = clazz.superclass.javaClass
+        while (currentClazz != null) {
+            val field = runCatching { currentClazz.getField(name) }.getOrNull()
+            if (field != null) return field.apply { isAccessible = true }
+            currentClazz = currentClazz.superclass
         }
 
-        return field
+        return null
     }
 }

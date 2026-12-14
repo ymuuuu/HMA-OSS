@@ -29,11 +29,11 @@ import icu.nullptr.hidemyapplist.data.AppConstants
 import icu.nullptr.hidemyapplist.service.ConfigManager
 import icu.nullptr.hidemyapplist.service.PrefManager
 import icu.nullptr.hidemyapplist.service.ServiceClient
+import icu.nullptr.hidemyapplist.ui.util.applyPageWindowInsets
 import icu.nullptr.hidemyapplist.ui.util.enabledString
 import icu.nullptr.hidemyapplist.ui.util.navController
 import icu.nullptr.hidemyapplist.ui.util.navigate
 import icu.nullptr.hidemyapplist.ui.util.recreateMainActivity
-import icu.nullptr.hidemyapplist.ui.util.setEdge2EdgeFlags
 import icu.nullptr.hidemyapplist.ui.util.setupToolbar
 import icu.nullptr.hidemyapplist.ui.util.showNeedRebootToast
 import icu.nullptr.hidemyapplist.ui.util.showToast
@@ -81,7 +81,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
                 .commit()
         }
 
-        setEdge2EdgeFlags(binding.root)
+        binding.root.applyPageWindowInsets(bottomContent = null)
     }
 
     override fun onPreferenceStartFragment(caller: PreferenceFragmentCompat, pref: Preference): Boolean {
@@ -121,6 +121,13 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
                 "themeColor" -> PrefManager.themeColor
                 "darkTheme" -> PrefManager.darkTheme.toString()
                 "maxLogSize" -> ConfigManager.maxLogSize.toString()
+                "loggingLevel" -> {
+                    when {
+                        ConfigManager.detailLog -> "0"
+                        ConfigManager.errorOnlyLog -> "2"
+                        else -> "1"
+                    }
+                }
                 else -> throw IllegalArgumentException("Invalid key: $key")
             }
         }
@@ -165,6 +172,11 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
                 "themeColor" -> PrefManager.themeColor = value!!
                 "darkTheme" -> PrefManager.darkTheme = value!!.toInt()
                 "maxLogSize" -> ConfigManager.maxLogSize = value!!.toInt()
+                "loggingLevel" -> {
+                    ConfigManager.detailLog = value == "0"
+                    ConfigManager.errorOnlyLog = value == "2"
+                    ConfigManager.saveConfig()
+                }
                 else -> throw IllegalArgumentException("Invalid key: $key")
             }
         }
@@ -184,7 +196,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
         }
     }
 
-    class DataIsolationPreferenceFragment(private val preferenceDataStore: PreferenceDataStore) : PreferenceFragmentCompat() {
+    class DataIsolationPreferenceFragment(private val preferenceDataStore: PreferenceDataStore) : EdgeToEdgePreferenceFragment() {
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             preferenceManager.preferenceDataStore = preferenceDataStore
             setPreferencesFromResource(R.xml.settings_data_isolation, rootKey)
@@ -248,7 +260,14 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
         }
     }
 
-    class SettingsPreferenceFragment : PreferenceFragmentCompat() {
+    class LoggingPreferenceFragment(private val preferenceDataStore: PreferenceDataStore) : EdgeToEdgePreferenceFragment() {
+        override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
+            preferenceManager.preferenceDataStore = preferenceDataStore
+            setPreferencesFromResource(R.xml.settings_logging, rootKey)
+        }
+    }
+
+    class SettingsPreferenceFragment : EdgeToEdgePreferenceFragment() {
         private fun configureDataIsolation() {
             findPreference<Preference>("dataIsolation")?.let {
                 it.isEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -288,7 +307,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
                 val userLocale = getLocale()
                 val entries = buildList {
                     for (lang in BuildConfig.SUPPORTED_LOCALES) {
-                        if (lang == "SYSTEM") add(getString(R.string.follow_system))
+                        if (lang == "SYSTEM") add(getString(R.string.system))
                         else {
                             val locale = Locale.forLanguageTag(lang)
                             add(locale.getDisplayName(locale))
@@ -298,7 +317,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
                 it.entries = entries.toTypedArray()
                 it.entryValues = BuildConfig.SUPPORTED_LOCALES
                 if (it.value == "SYSTEM") {
-                    it.summary = getString(R.string.follow_system)
+                    it.summary = getString(R.string.system)
                 } else {
                     val locale = Locale.forLanguageTag(it.value)
                     it.summary = if (!TextUtils.isEmpty(locale.script)) locale.getDisplayScript(userLocale) else locale.getDisplayName(userLocale)
@@ -361,24 +380,18 @@ class SettingsFragment : Fragment(R.layout.fragment_settings), PreferenceFragmen
                     true
                 }
             }
-
-            val detailLog = findPreference<SwitchPreferenceCompat>("detailLog")
-            val errorOnlyLog = findPreference<SwitchPreferenceCompat>("errorOnlyLog")
-
-            detailLog?.apply {
-                isEnabled = !(errorOnlyLog?.isChecked ?: false)
-
-                setOnPreferenceChangeListener { _, value ->
-                    errorOnlyLog?.isEnabled = !(value as Boolean)
-
-                    true
-                }
-            }
-            errorOnlyLog?.apply {
-                isEnabled = !(detailLog?.isChecked ?: false)
-
-                setOnPreferenceChangeListener { _, value ->
-                    detailLog?.isEnabled = !(value as Boolean)
+            findPreference<Preference>("logging")?.let {
+                it.setOnPreferenceClickListener { _ ->
+                    parentFragmentManager.beginTransaction()
+                        .withAnimations()
+                        .replace(
+                            R.id.settings_container,
+                            LoggingPreferenceFragment(
+                                preferenceManager.preferenceDataStore!!
+                            )
+                        )
+                        .addToBackStack(null)
+                        .commit()
 
                     true
                 }
